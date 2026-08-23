@@ -10,6 +10,7 @@
 // and keep everything else (context injection, cache, ledger, cell updates).
 
 import type { CellValue } from './sheet';
+import { routeQuestion } from './router';
 
 export interface ChatEnv {
   AI: Ai;
@@ -17,7 +18,8 @@ export interface ChatEnv {
   DB: D1Database;
 }
 
-export const CHAT_MODEL = '@cf/deepseek-ai/deepseek-v4-flash-0731'; // proven on this account (mist-quilt)
+export const CHAT_MODEL = '@cf/deepseek-ai/deepseek-v4-flash-0731'; // cheap lane (proven on this account)
+export const STRONG_MODEL = '@cf/zai-org/glm-5.2';                 // strong lane (quilt-ai router)
 const KV_TTL = 60 * 60 * 6; // 6 h — robot states evolve; don't serve stale forever
 
 function normalize(text: string): string {
@@ -68,8 +70,8 @@ function contextBlock(sheetState: { t: number; cells: Record<string, { v: unknow
 // ── THE SEAM ─────────────────────────────────────────────────────────────────
 // Swap this for a fetch to scrap-spark when that lane ships. Everything else
 // (context injection, pincher cache, D1 ledger) stays.
-async function runModel(env: ChatEnv, system: string, prompt: string): Promise<string> {
-  const res: any = await env.AI.run(CHAT_MODEL as never, {
+async function runModel(env: ChatEnv, system: string, prompt: string, model: string): Promise<string> {
+  const res: any = await env.AI.run(model as never, {
     messages: [
       { role: 'system', content: system },
       { role: 'user', content: prompt },
@@ -89,6 +91,8 @@ export interface ChatResult {
   answer: string;
   cached: boolean;
   model: string;
+  route?: string;      // 'cheap' | 'strong' — the quilt-ai router lane
+  because?: string[];  // why the router picked that lane
   took_ms: number;
   hash: string;
   cells: Record<string, CellValue>; // spark.* cell updates for the sheet
@@ -115,11 +119,13 @@ export async function handleSparkChat(
     };
   }
 
-  // 2) miss → model
+  // 2) miss → model — ROUTED (quilt-ai pattern): cheap lane for casual,
+  //    strong lane for code help. Same /chat contract; the lane is underneath.
+  const route = routeQuestion(question);
   const prompt = `${contextBlock(sheetState, history)}\n\nKID ASKS: ${question}\n\nAnswer as Spark:`;
   let answer = '';
   try {
-    answer = await runModel(env, systemPrompt(), prompt);
+    answer = await runModel(env, systemPrompt(), prompt, route.model);
   } catch (e) {
     throw new Error(`spark model call failed: ${(e as Error).message}`);
   }
@@ -132,10 +138,10 @@ export async function handleSparkChat(
     `INSERT INTO chat_ledger (hash, question, answer, model, tokens, hits, created_at)
      VALUES (?1,?2,?3,?4,?5,0,?6)
      ON CONFLICT(hash) DO UPDATE SET hits = hits + 1`,
-  ).bind(hash, q, answer, CHAT_MODEL, answer.length, started).run().catch(() => {});
+  ).bind(hash, q, answer, route.model, answer.length, started).run().catch(() => {});
 
   return {
-    answer, cached: false, model: CHAT_MODEL, took_ms, hash,
+    answer, cached: false, model: route.model, route: route.route, because: route.because, took_ms, hash,
     cells: { 'spark.lastQuestion': question, 'spark.cacheHit': false, 'spark.lastTookMs': took_ms },
   };
 }

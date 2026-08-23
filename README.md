@@ -109,3 +109,14 @@ npm run deploy     # wrangler deploy
 npm run typecheck
 npx wrangler d1 execute scrap-quilt-db --remote --command "SELECT * FROM history ORDER BY t DESC LIMIT 5"
 ```
+
+## The Arsenal (quilt ecosystem ports) — docs/ARSENAL.md
+
+Four enhancement patterns ported from the quilt spearhead (read + port, never modified):
+
+- **POST /reflex** `{sensorSnapshot}` → `{reflex, action, ms}` — robot reflexes as vector-matched reflex cells (quilt-pincher: obstacle-dodge, line-follow, brownout-guard, stall-detect). Sub-50ms, no LLM per tick. `GET /reflexes` → reflex DB + the `.nail` ESP32 bundle (`GET /reflexes/esp32`) with the documented flash path (quilt-pincher platform bridge → quilt-esp32 no_std runtime → WebSerial → `/flash-log`).
+- **POST /ask** — same contract as `/chat`, with the quilt-ai router lane visible: cheap lane (deepseek-v4-flash) for casual, strong lane (glm-5.2) for code help. `/chat` routes underneath too — contract unchanged. `GET /ask/routes`.
+- **POST /lore** `{question}` → grounded answer over scrapcraft-world's worldbible **with [file.md:lines] citations** (quilt-rag cell pattern: chunk→embed(bge-small-en-v1.5)→vector cell→retrieve→generate). `GET /lore/index` → corpus stats.
+- **POST /ghost/evolve** `{generations:N}` → evolution report (quilt-evolve loop at ghost-racer scope): D1-tape-seeded racing-program genomes, judge = lapMs + crashes, winners replace the ghost pool (`GET /ghost/pool`).
+
+Tests: `npm test` (19 tests: reflex latency & correctness, router lanes, chunker citations, evolve determinism & improvement).
